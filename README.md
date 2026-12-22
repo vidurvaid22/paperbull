@@ -1,8 +1,8 @@
 # StockLens AI
 
 An evidence-based stock research platform, developed milestone by milestone.
-This is **milestone 1**: a FastAPI service with one calculation endpoint and automated tests.
-It does not retrieve live data, make investment recommendations, or use an AI model yet.
+This is **milestone 2**: a FastAPI service with calculated indicators and a historical market data endpoint.
+It does not provide real-time quotes, investment recommendations, or AI-generated research yet.
 
 ## Architecture (planned)
 
@@ -58,8 +58,18 @@ If Git asks for your identity, configure your own name and email before committi
 Create an empty GitHub repository named `stocklens-ai` and copy its actual remote
 URL when ready. Do not commit API keys or employer-owned code.
 
+## Historical market data
+
+Try `GET /api/v1/stocks/AAPL/history?period=1mo` via Swagger UI or curl.
+The result contains dated daily closes ordered oldest to newest.
+Today's daily observation may still be incomplete; these are not guaranteed real-time quotes.
+The endpoint returns HTTP 502 when no usable data is available or the provider request fails.
+
+This prototype uses yfinance for local, personal research only. It is an unofficial
+client; Yahoo Finance's data terms apply. Before deploying publicly, replace it with
+a data source whose licensing permits the intended use.
+The automated tests use a mocked provider (no network requests).
+
 ## Next milestone
 
-Connect to a market-data provider through an adapter, validate and normalize historical
-price records, and add a historical-price endpoint. Choose data sources and licenses
-before adding analyst estimates, company fundamentals or news.
+Calculate technical indicators from historical prices and add a research endpoint.
