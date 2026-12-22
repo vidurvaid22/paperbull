@@ -1,8 +1,8 @@
 # StockLens AI
 
 An evidence-based stock research platform, developed milestone by milestone.
-This is **milestone 2**: a FastAPI service with calculated indicators and a historical market data endpoint.
-It does not provide real-time quotes, investment recommendations, or AI-generated research yet.
+This is **milestone 4 (free-only)**: technical analysis, financial evidence collection and local AI research.
+It does not provide real-time quotes, personalized investment advice or trade execution.
 
 ## Architecture (planned)
 
@@ -70,6 +70,41 @@ client; Yahoo Finance's data terms apply. Before deploying publicly, replace it 
 a data source whose licensing permits the intended use.
 The automated tests use a mocked provider (no network requests).
 
+## Technical indicators
+
+Try `GET /api/v1/stocks/AAPL/technical-analysis?period=1y`.
+Computes SMA 20/50/200, Wilder RSI 14, MACD (12,26,9), period return, and
+annualized sample standard deviation of daily simple returns (252-day assumption).
+EMAs begin with an SMA seed; a flat RSI is set to neutral 50.
+Insufficient data returns null, never fabricated values. Results depend on the
+lookback window and today's daily bar may be incomplete. The research endpoint provides an experimental rating.
+
+## Free local AI research
+
+Install Ollama on your Mac and open it, then run `ollama pull qwen3:4b`.
+No API key or paid AI service is required. The application uses only
+`http://127.0.0.1:11434/api/chat` with no cloud fallback or proxy.
+Optional: select another downloaded local model by setting `STOCKLENS_LOCAL_MODEL=qwen3:8b`
+or `qwen3:14b`, subject to your available memory. Use the default 4B model on constrained hardware.
+
+Try `POST /api/v1/stocks/AAPL/research` in Swagger UI. The result combines
+historical indicators, Yahoo financial metrics, analyst recommendations, recent news
+headlines/summaries and the SPY benchmark trend. News must explicitly name the company or ticker in the headline; a targeted search is used if coverage is insufficient. A lexical relevance check may miss relevant indirect reporting. Python computes the technical, fundamental and analyst category scores using explicit rules.
+The local model classifies each relevant news item; it never sees price or market figures.
+Validated news labels (80%) and the deterministic market direction/score (20%) form the sentiment score.
+Python creates traceable bull/bear cases and an explicit experimental risk rubric.
+The output includes a quantitative fact sheet and per-article sentiment labels.
+Python calculates the weighted score and
+applies the 7.5 threshold and high-risk veto. Missing evidence yields
+INSUFFICIENT_DATA. Sources are not comprehensive and dates of individual provider
+snapshot metrics may be unavailable. Headline analysis is not full-text web research.
+Weights, scoring bands and scores have not yet been validated through backtesting.
+The fundamental bands do not account for sector or historical valuation comparisons.
+
+Local inference has no per-call API fee, but requires your own memory, disk and computing time.
+The prototype data source is for personal research only; do not deploy public
+market-data redistribution without an appropriate license.
+
 ## Next milestone
 
-Calculate technical indicators from historical prices and add a research endpoint.
+Persist historical observations and research results in PostgreSQL.
