@@ -114,9 +114,13 @@ def _local_assessment(model: str, indicators: IndicatorSnapshot, evidence: list[
         {"id": item.id, "headline": item.data.get("headline", item.title), "summary": item.data.get("summary", "")}
         for item in evidence if item.category == "sentiment" and item.id.startswith("NEWS")
     ]}
+    # Allow only the native loopback endpoint or the private Compose service.
+    host = os.getenv("STOCKLENS_OLLAMA_HOST", "127.0.0.1")
+    if host not in {"127.0.0.1", "ollama"}:
+        raise ResearchConfigError("Ollama must use loopback or the private Compose service.")
     try:
         with httpx.Client(timeout=600.0, trust_env=False) as client:
-            response = client.post("http://127.0.0.1:11434/api/chat", json={
+            response = client.post(f"http://{host}:11434/api/chat", json={
                 "model": model, "stream": False, "think": False,
                 "format": NewsClassification.model_json_schema(),
                 "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 1024},

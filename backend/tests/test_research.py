@@ -1,9 +1,10 @@
 from datetime import date
+import os
 import unittest
 from unittest.mock import patch, Mock
 
 from backend.app.indicators import calculate_indicators
-from backend.app.research import CategoryAssessment, ModelAssessment, evaluate_stock, score_assessment, _local_assessment
+from backend.app.research import CategoryAssessment, ModelAssessment, ResearchConfigError, evaluate_stock, score_assessment, _local_assessment
 from backend.app.research_sentiment import NewsClassification
 from backend.app.research_evidence import Evidence, _news_evidence, _issuer_names
 from backend.tests.test_indicators import history_from_closes
@@ -54,6 +55,7 @@ class FreeResearchTests(unittest.TestCase):
         self.assertEqual(result.rating, "INSUFFICIENT_DATA")
         run.assert_not_called()
 
+    @patch.dict(os.environ, {"STOCKLENS_OLLAMA_HOST": "127.0.0.1"})
     @patch("backend.app.research.httpx.Client")
     def test_only_loopback_and_validated_local_response(self, client):
         technical = calculate_indicators(history_from_closes(list(range(1, 251))))
@@ -70,6 +72,28 @@ class FreeResearchTests(unittest.TestCase):
         self.assertEqual(ctx.post.call_args.args[0], "http://127.0.0.1:11434/api/chat")
         self.assertFalse(client.call_args.kwargs["trust_env"])
 
+
+    @patch.dict(os.environ, {"STOCKLENS_OLLAMA_HOST": "ollama"})
+    @patch("backend.app.research.httpx.Client")
+    def test_private_compose_model_endpoint(self, client):
+        technical = calculate_indicators(history_from_closes(list(range(1, 251))))
+        ctx = client.return_value.__enter__.return_value
+        ctx.post.return_value.json.return_value = {
+            "done": True,
+            "message": {"content": NewsClassification(labels=[
+                {"id": "NEWS1", "sentiment": "neutral"}, {"id": "NEWS2", "sentiment": "mixed"}
+            ]).model_dump_json()}
+        }
+        _local_assessment("qwen3:4b", technical, EVIDENCE)
+        self.assertEqual(ctx.post.call_args.args[0], "http://ollama:11434/api/chat")
+
+    @patch.dict(os.environ, {"STOCKLENS_OLLAMA_HOST": "example.com"})
+    @patch("backend.app.research.httpx.Client")
+    def test_rejects_remote_model_host(self, client):
+        technical = calculate_indicators(history_from_closes(list(range(1, 251))))
+        with self.assertRaises(ResearchConfigError):
+            _local_assessment("qwen3:4b", technical, EVIDENCE)
+        client.assert_not_called()
 
     def test_irrelevant_yahoo_headlines_are_excluded(self):
         today = date(2026, 12, 22)
