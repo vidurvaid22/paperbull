@@ -44,6 +44,13 @@ class ModelAssessment(QualitativeAssessment):
     analysts: CategoryAssessment
 
 
+class StorageReceipt(BaseModel):
+    status: Literal["saved", "disabled", "unavailable"]
+    run_id: int | None = None
+    saved_at: datetime | None = None
+    message: str
+
+
 class ResearchResult(BaseModel):
     symbol: str
     model: str
@@ -55,6 +62,7 @@ class ResearchResult(BaseModel):
     assessment: ModelAssessment | None
     quantitative_facts: dict | None = None
     partial_assessments: dict[str, CategoryAssessment] | None = None
+    storage: StorageReceipt | None = None
     score: float | None
     rating: Literal["BUY", "NO_BUY", "INSUFFICIENT_DATA"]
     rating_reasons: list[str]

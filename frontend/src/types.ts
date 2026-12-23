@@ -17,6 +17,7 @@ export type Assessment = {
 export type Research = {
   symbol: string; model: string; research_date: string; horizon: string; technical: Technical;
   evidence: Evidence[]; assessment: Assessment | null; score: number | null;
+  storage?: StorageReceipt | null;
   partial_assessments?: Partial<Record<"technical" | "fundamentals" | "analysts" | "sentiment", Component>> | null;
   rating: 'BUY' | 'NO_BUY' | 'INSUFFICIENT_DATA'; rating_reasons: string[];
   weights: Record<string, number>; buy_threshold: number; disclaimer: string;
@@ -25,4 +26,15 @@ export type Research = {
       median_target?: number; total?: number; counts?: Record<string, number> };
     sentiment?: { news_labels?: Array<{id: string; sentiment: string}>; market_direction?: string; market_return_pct?: number };
   } | null;
+};
+
+export type StorageReceipt = { status: 'saved' | 'disabled' | 'unavailable'; run_id: number | null; saved_at: string | null; message: string };
+export type StorageStatus = { status: 'ready' | 'disabled' | 'unavailable' | 'uninitialized'; message: string };
+export type RunSummary = { id: number; symbol: string; created_at: string; methodology_version: string; score: number | null; rating: Research['rating'] };
+export type SavedRun = RunSummary & { research: Research; history: History };
+export type WatchItem = { symbol: string; added_at: string };
+export type WatchQuote = {
+  symbol:string; status:'available'|'stale'|'unavailable'|'deferred';
+  price:number|null; change_pct:number|null; currency:string|null;
+  as_of:string|null; interval:'1m'|'1d'|null; retrieved_at:string|null;
 };

@@ -9,3 +9,6 @@ __pycache__/
 .DS_Store
 node_modules/
 dist/
+
+# Local paper trading account (virtual funds and private order history).
+.stocklens/
