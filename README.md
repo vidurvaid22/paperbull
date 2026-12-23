@@ -3,6 +3,13 @@
 **AI-powered stock analysis and paper trading simulator**
 
 [![PaperBull CI](https://github.com/vidurvaid22/paperbull/actions/workflows/ci.yml/badge.svg)](https://github.com/vidurvaid22/paperbull/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/vidurvaid22/paperbull)](https://github.com/vidurvaid22/paperbull/releases/latest)
+![Python](https://img.shields.io/badge/Python-FastAPI-3776AB)
+![React](https://img.shields.io/badge/React-TypeScript-3178C6)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
+
+[Features](#features) · [Architecture](#architecture) · [Quick start](#quick-start) · [API](#api) · [Tests](#tests)
 
 PaperBull brings market research and a virtual brokerage account into one workspace. Explore historical prices, inspect evidence-backed research scores, maintain a watchlist, and practice stock and ETF trading with **$100,000 in virtual funds**.
 
@@ -32,21 +39,72 @@ PaperBull brings market research and a virtual brokerage account into one worksp
 
 ## Architecture
 
+PaperBull runs as a local, single-user application. Docker Compose separates the web interface, API, PostgreSQL database and local inference runtime into four services. The API owns all research and trading logic; the browser never connects directly to the database or model.
+
 ```mermaid
-flowchart LR
-    UI["React + TypeScript<br/>Markets · Research · Trading"] --> API["FastAPI<br/>REST endpoints"]
-    API --> Q["Market-data adapters<br/>yfinance"]
-    Q --> A["Python analytics<br/>Indicators · Scoring · Risk"]
-    Q --> L["Ollama · Qwen3<br/>News tone classification"]
-    L --> A
-    A --> API
-    API --> P["Paper ledger<br/>Orders · Cash · Positions · P&L"]
-    API --> PG[("PostgreSQL<br/>Watchlist · Research snapshots")]
-    P --> PG
-    API --> R["Background price refresh"]
-    R --> Q
-    R --> P
+flowchart TB
+    Browser["Browser · localhost:8080"]
+
+    subgraph Compose["Local Docker Compose environment"]
+        direction TB
+        subgraph Web["frontend · Nginx"]
+            UI["React + TypeScript<br/>Market charts · Research · Portfolio"]
+            Proxy["HTTP reverse proxy"]
+            UI --> Proxy
+        end
+
+        subgraph Backend["backend · FastAPI"]
+            direction TB
+            API["REST API · request validation"]
+            Market["Market data adapters<br/>Historical prices · Quotes · News"]
+            Research["Research pipeline<br/>Indicators · Fundamentals · Analysts<br/>Evidence validation · Weighted score"]
+            Ledger["Paper trading ledger<br/>Quote validation · Simulated fills · P&L"]
+            Refresh["Background portfolio refresh<br/>60s during session windows"]
+            Storage["Persistence layer<br/>Watchlist · Research snapshots"]
+
+            API --> Market
+            API --> Research
+            API --> Ledger
+            API --> Storage
+            Research --> Market
+            Ledger --> Market
+            Refresh --> Ledger
+            Research --> Storage
+        end
+
+        Model["ollama · Qwen3 4B<br/>Issuer-specific news classification"]
+        DB[("db · PostgreSQL 16<br/>Account · Holdings · Fills<br/>Portfolio history · Research · Watchlist")]
+
+        Proxy -->|"REST / JSON"| API
+        Research <-->|"Headlines / structured labels"| Model
+        Storage <-->|"SQL / psycopg"| DB
+        Ledger <-->|"Atomic SQL transactions"| DB
+    end
+
+    Provider["Yahoo Finance<br/>via yfinance"]
+    Browser <-->|"HTTP"| UI
+    Market <-->|"Provider requests"| Provider
+
+    classDef interface fill:#e3f2fd,stroke:#3978a7,color:#14344b
+    classDef compute fill:#e8f4ed,stroke:#43835b,color:#214a33
+    classDef persistence fill:#eee9fa,stroke:#7966ad,color:#352557
+    classDef external fill:#fff3dc,stroke:#ae8236,color:#60470f
+    class UI,Proxy,Browser interface
+    class API,Market,Research,Ledger,Refresh,Storage compute
+    class DB,Model persistence
+    class Provider external
 ```
+
+### Key request flows
+
+| Flow | Execution path |
+| --- | --- |
+| Stock research | Fetch historical prices and dated evidence → calculate indicators and quantitative scores in Python → classify relevant headlines locally → validate evidence and compute the rating → save the snapshot |
+| Simulated trade | Request a quote → submit side and quantity with the quote ID → validate expiration and available cash or shares → atomically update cash, holdings and fills |
+| Portfolio tracking | Background refresh fetches available price marks → updates stored valuations and performance snapshots → browser polls the portfolio endpoint |
+| Watchlist | Read saved symbols from PostgreSQL → fetch cached or newly available marks → return prices, daily changes and stale-data status |
+
+The local model only classifies news; it does not calculate financial ratios, generate orders, or control the ledger. The final rating uses explicit Python scoring rules and may be withheld when evidence is insufficient.
 
 **Stack:** Python · FastAPI · Pandas · PostgreSQL / psycopg · React · TypeScript · Vite · Recharts · Ollama / Qwen3 · Docker Compose · GitHub Actions
 
