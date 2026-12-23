@@ -67,41 +67,96 @@ def fundamental_assessment(source: Evidence) -> tuple[CategoryAssessment, dict]:
     raw = source.data.get("metrics", {})
     metrics = {k: _number(raw.get(k)) for k in (
         "revenueGrowth", "profitMargins", "totalRevenue", "freeCashflow", "trailingPE", "forwardPE",
-        "totalDebt", "totalCash", "earningsGrowth"
+        "totalDebt", "totalCash", "earningsGrowth", "operatingMargins", "returnOnEquity",
+        "priceToBook", "priceToSalesTrailing12Months", "marketCap"
     )}
     growth, margin = metrics["revenueGrowth"], metrics["profitMargins"]
     revenue, fcf = metrics["totalRevenue"], metrics["freeCashflow"]
-    pe_key = "trailingPE" if metrics["trailingPE"] is not None and metrics["trailingPE"] > 0 else "forwardPE"
-    pe = metrics[pe_key]
+    industry = str(source.data.get("industry") or "").lower()
+    lender = industry.startswith("banks") or industry in {"credit services", "mortgage finance"}
     facts = {"reported_metrics": metrics, "currency": source.data.get("currency"),
-             "valuation_basis": pe_key, "debt_to_cash": None, "free_cash_flow_margin_pct": None}
+             "fundamental_profile": "bank_or_lender" if lender else "operating_company",
+             "industry": source.data.get("industry"), "valuation_basis": None,
+             "debt_to_cash": None, "free_cash_flow_margin_pct": None,
+             "component_scores": {}, "component_weights": {}, "bands": {}, "missing_inputs": []}
     debt, cash = metrics["totalDebt"], metrics["totalCash"]
-    if debt is not None and debt >= 0 and cash is not None and cash > 0:
+    if not lender and debt is not None and debt >= 0 and cash is not None and cash > 0:
         facts["debt_to_cash"] = round(debt / cash, 4)
-    if growth is None or margin is None or revenue is None or revenue <= 0 or fcf is None or pe is None or pe <= 0:
-        return CategoryAssessment(score=None, rationale="Missing or unsuitable profitability, growth, cash flow or P/E data.",
+    if not lender and revenue is not None and revenue > 0 and fcf is not None:
+        facts["free_cash_flow_margin_pct"] = round(fcf / revenue * 100, 4)
+
+    parts, weights, bands, notes, missing = {}, {}, {}, [], []
+    def add(label, value, weight, low, high, *, inverse=False, display=None):
+        if value is None:
+            missing.append(label.replace("_", " "))
+            return
+        score = _score_range(value, low, high)
+        parts[label] = 10 - score if inverse else score
+        weights[label] = weight
+        bands[label] = [low, high]
+        if display:
+            notes.append(display)
+
+    add("revenue_growth", growth, .30, -.10, .20,
+        display=f"Revenue growth {growth*100:.2f}%." if growth is not None else None)
+    add("profit_margin", margin, .30, 0, .25,
+        display=f"Profit margin {margin*100:.2f}%." if margin is not None else None)
+
+    if lender:
+        roe = metrics["returnOnEquity"]
+        add("return_on_equity", roe, .20, 0, .20,
+            display=f"Return on equity {roe*100:.2f}%." if roe is not None else None)
+        notes.append("Bank/lender profile uses return on equity instead of industrial free cash flow.")
+        valuation_options = [("priceToBook", .5, 4), ("trailingPE", 10, 40), ("forwardPE", 10, 40)]
+    else:
+        if revenue is not None and revenue > 0 and fcf is not None:
+            fcf_margin = fcf / revenue
+            add("free_cash_flow_margin", fcf_margin, .20, 0, .20,
+                display=f"Free-cash-flow margin {fcf_margin*100:.2f}%.")
+        else:
+            op = metrics["operatingMargins"]
+            add("operating_margin", op, .20, 0, .20,
+                display=f"Operating margin {op*100:.2f}% (fallback; free cash flow unavailable)." if op is not None else None)
+        valuation_options = [("trailingPE", 10, 40), ("forwardPE", 10, 40),
+                             ("priceToSalesTrailing12Months", .5, 10)]
+        # When reported earnings are negative or zero, prioritize sales valuation
+        # rather than treating a forward profit estimate as established earnings.
+        if margin is not None and margin <= 0:
+            valuation_options = [("priceToSalesTrailing12Months", .5, 10), ("forwardPE", 10, 40)]
+
+    # A sales multiple can also be computed from a same-currency market
+    # capitalization and revenue snapshot. Never divide across unknown currencies.
+    sales = metrics["priceToSalesTrailing12Months"]
+    cap = metrics["marketCap"]
+    financial_currency, market_currency = source.data.get("currency"), source.data.get("market_currency")
+    if ((sales is None or sales <= 0) and cap is not None and cap > 0
+            and revenue is not None and revenue > 0
+            and financial_currency and financial_currency == market_currency):
+        metrics["derived_price_to_sales"] = cap / revenue
+        valuation_options = [
+            ("derived_price_to_sales", low, high) if key == "priceToSalesTrailing12Months" else (key, low, high)
+            for key, low, high in valuation_options
+        ]
+    for basis, low, high in valuation_options:
+        value = metrics[basis]
+        if value is not None and value > 0:
+            facts["valuation_basis"] = basis
+            add("valuation", value, .20, low, high, inverse=True,
+                display=f"{basis} {value:.2f}x (valuation basis).")
+            break
+    else:
+        missing.append("usable positive valuation ratio (" + ", ".join(key for key, _, _ in valuation_options) + ")")
+    if facts["debt_to_cash"] is not None:
+        notes.append(f"Debt/cash is {facts['debt_to_cash']:.2f}x (not debt/equity).")
+    facts.update(component_scores={k: round(v, 4) for k, v in parts.items()},
+                 component_weights=weights, bands=bands, missing_inputs=missing)
+    rationale = " ".join(notes)
+    if missing:
+        return CategoryAssessment(score=None, rationale=(rationale + " Missing: " + "; ".join(missing) + ".").strip(),
                                   evidence_ids=[source.id]), facts
-    fcf_margin = fcf / revenue
-    facts["free_cash_flow_margin_pct"] = round(fcf_margin * 100, 4)
-    # Broad absolute bands, deliberately disclosed rather than pretending to know peer valuation.
-    parts = {
-        "revenue_growth": _score_range(growth, -0.10, 0.20),
-        "profit_margin": _score_range(margin, 0, 0.25),
-        "free_cash_flow_margin": _score_range(fcf_margin, 0, 0.20),
-        "positive_pe_valuation": 10 - _score_range(pe, 10, 40),
-    }
-    weights = {"revenue_growth": .30, "profit_margin": .30, "free_cash_flow_margin": .20, "positive_pe_valuation": .20}
-    facts.update(component_scores={k: round(v, 4) for k, v in parts.items()}, component_weights=weights,
-                 bands={"revenue_growth_pct": [-10, 20], "profit_margin_pct": [0, 25],
-                        "fcf_margin_pct": [0, 20], "pe_lower_is_higher_score": [10, 40]})
     score = round(sum(parts[k] * weights[k] for k in parts), 2)
-    cash_note = f" Debt/cash is {facts['debt_to_cash']:.2f}x (not debt/equity)." if facts["debt_to_cash"] is not None else ""
-    rationale = (
-        f"Revenue growth {growth*100:.2f}%; profit margin {margin*100:.2f}%; "
-        f"free-cash-flow margin {fcf_margin*100:.2f}%; {pe_key} {pe:.2f}x."
-        + cash_note + " Fixed heuristic bands; no sector-peer or historical valuation benchmark."
-    )
-    return CategoryAssessment(score=score, rationale=rationale, evidence_ids=[source.id]), facts
+    rationale += " Fixed experimental bands; alternate valuation profiles are not peer-adjusted or backtested."
+    return CategoryAssessment(score=score, rationale=rationale.strip(), evidence_ids=[source.id]), facts
 
 
 def analyst_assessment(source: Evidence) -> tuple[CategoryAssessment, dict]:
@@ -138,7 +193,15 @@ def analyst_assessment(source: Evidence) -> tuple[CategoryAssessment, dict]:
 def quantitative_assessments(indicators: IndicatorSnapshot, evidence: list[Evidence]) -> tuple[dict, dict]:
     by_id = {item.id: item for item in evidence}
     tech, tech_facts = technical_assessment(indicators)
-    fundamental, fundamental_facts = fundamental_assessment(by_id["FUND"])
-    analyst, analyst_facts = analyst_assessment(by_id["ANALYST"])
+    if "FUND" in by_id:
+        fundamental, fundamental_facts = fundamental_assessment(by_id["FUND"])
+    else:
+        fundamental = CategoryAssessment(score=None, rationale="Fundamental source unavailable.", evidence_ids=[])
+        fundamental_facts = {}
+    if "ANALYST" in by_id:
+        analyst, analyst_facts = analyst_assessment(by_id["ANALYST"])
+    else:
+        analyst = CategoryAssessment(score=None, rationale="Analyst source unavailable.", evidence_ids=[])
+        analyst_facts = {}
     return ({"technical": tech, "fundamentals": fundamental, "analysts": analyst},
             {"technical": tech_facts, "fundamentals": fundamental_facts, "analysts": analyst_facts})

@@ -54,6 +54,7 @@ class ResearchResult(BaseModel):
     evidence: list[Evidence]
     assessment: ModelAssessment | None
     quantitative_facts: dict | None = None
+    partial_assessments: dict[str, CategoryAssessment] | None = None
     score: float | None
     rating: Literal["BUY", "NO_BUY", "INSUFFICIENT_DATA"]
     rating_reasons: list[str]
@@ -149,21 +150,33 @@ def evaluate_stock(indicators: IndicatorSnapshot, *, today: date | None = None) 
         return ResearchResult(**base, evidence=[], assessment=None, score=None, rating="INSUFFICIENT_DATA",
                               rating_reasons=["Stale or insufficient technical price history."])
     evidence, gaps = collect_evidence(indicators.symbol, today)
-    if gaps:
-        return ResearchResult(**base, evidence=evidence, assessment=None, score=None,
-                              rating="INSUFFICIENT_DATA", rating_reasons=gaps)
     quantitative, facts = quantitative_assessments(indicators, evidence)
-    missing = [key for key, value in quantitative.items() if value.score is None]
-    if missing:
-        return ResearchResult(**base, evidence=evidence, assessment=None, quantitative_facts=facts,
-                              score=None, rating="INSUFFICIENT_DATA",
-                              rating_reasons=["Missing adequate quantitative inputs: " + ", ".join(missing)])
-    labels = _local_assessment(model, indicators, evidence)
-    sentiment, sentiment_facts = aggregate_sentiment(labels, evidence)
-    facts["sentiment"] = sentiment_facts
+    partial = dict(quantitative)
+    for name, component in quantitative.items():
+        if component.score is None:
+            gaps.append(f"{name.capitalize()}: {component.rationale}")
+    news_count = sum(item.id.startswith("NEWS") for item in evidence)
+    market_available = any(item.id == "MARKET" for item in evidence)
+    if news_count >= 2 and market_available:
+        try:
+            labels = _local_assessment(model, indicators, evidence)
+            sentiment, sentiment_facts = aggregate_sentiment(labels, evidence)
+            facts["sentiment"] = sentiment_facts
+        except ResearchProviderError as exc:
+            # Keep the valid independent results even if local inference fails.
+            sentiment = CategoryAssessment(score=None, rationale=str(exc), evidence_ids=[])
+    else:
+        sentiment = CategoryAssessment(score=None,
+            rationale="Need at least two distinct, recent issuer headlines and a market benchmark.",
+            evidence_ids=[])
+    partial["sentiment"] = sentiment
     if sentiment.score is None:
+        gaps.append(f"Sentiment: {sentiment.rationale}")
+    if gaps:
         return ResearchResult(**base, evidence=evidence, assessment=None, quantitative_facts=facts,
-                              score=None, rating="INSUFFICIENT_DATA", rating_reasons=[sentiment.rationale])
+                              partial_assessments=partial, score=None,
+                              rating="INSUFFICIENT_DATA", rating_reasons=list(dict.fromkeys(gaps)))
+    sentiment_facts = facts["sentiment"]
     cases = build_cases(indicators, facts, sentiment_facts)
     assessment = ModelAssessment(sentiment=sentiment, **cases, **quantitative)
     score, rating, reasons = score_assessment(assessment, evidence)
